@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Blockverse — 3D Game Demo</title>
+<style>
+  :root{
+    --ink:#0e1320;
+    --sky-top:#7fc8f5;
+    --sky-bot:#e9f6ff;
+    --accent:#ff5d3b;
+    --accent2:#2bd576;
+    --panel:#11182bcc;
+    --text:#eaf0ff;
+    --muted:#9fb0d0;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif;background:#000;}
+  #c{display:block;width:100%;height:100%;}
+
+  #hud{
+    position:fixed;top:0;left:0;width:100%;height:100%;
+    pointer-events:none;color:var(--text);
+  }
+  .panel{
+    position:absolute;background:var(--panel);
+    border:1px solid #ffffff22;border-radius:10px;
+    backdrop-filter:blur(6px);padding:10px 14px;
+  }
+  #title{
+    top:14px;left:14px;font-weight:700;font-size:18px;letter-spacing:.5px;
+  }
+  #title span{color:var(--accent);}
+  #players{
+    top:14px;right:14px;font-size:13px;min-width:160px;
+  }
+  #players h4{font-size:11px;text-transform:uppercase;color:var(--muted);margin-bottom:6px;letter-spacing:1px;}
+  .prow{display:flex;align-items:center;gap:6px;padding:2px 0;}
+  .dot{width:9px;height:9px;border-radius:50%;flex:none;}
+  #score{
+    bottom:14px;left:14px;font-size:14px;
+  }
+  #score b{color:var(--accent2);font-size:20px;}
+  #chat{
+    bottom:14px;right:14px;width:240px;max-height:140px;
+    overflow:hidden;font-size:12px;line-height:1.5;
+  }
+  #chat .msg b{color:var(--accent);}
+  #help{
+    top:50%;left:50%;transform:translate(-50%,-50%);
+    text-align:center;font-size:13px;color:var(--muted);
+    background:transparent;border:none;
+  }
+  #help b{color:var(--text);}
+  #crosshair{
+    position:absolute;top:50%;left:50%;width:6px;height:6px;
+    margin:-3px;border-radius:50%;background:#ffffffaa;
+  }
+  #startScreen{
+    position:fixed;inset:0;z-index:10;
+    background:radial-gradient(circle at 50% 30%, #1c2742 0%, #060911 70%);
+    display:flex;align-items:center;justify-content:center;flex-direction:column;
+    color:var(--text);text-align:center;pointer-events:all;
+  }
+  #startScreen h1{font-size:42px;letter-spacing:1px;margin-bottom:6px;}
+  #startScreen h1 span{color:var(--accent);}
+  #startScreen p{color:var(--muted);max-width:420px;margin-bottom:24px;font-size:14px;line-height:1.6;}
+  #nameInput{
+    padding:10px 14px;border-radius:8px;border:1px solid #ffffff33;
+    background:#ffffff11;color:var(--text);font-size:14px;width:240px;text-align:center;margin-bottom:14px;
+  }
+  #playBtn{
+    padding:12px 36px;border:none;border-radius:8px;
+    background:var(--accent);color:#1a0e08;font-weight:700;font-size:15px;
+    cursor:pointer;letter-spacing:.5px;
+  }
+  #playBtn:hover{background:#ff7656;}
+  #fadeWarn{
+    position:absolute;bottom:18px;left:50%;transform:translateX(-50%);
+    font-size:11px;color:var(--muted);max-width:520px;text-align:center;
+  }
+</style>
+</head>
+<body>
+
+<div id="startScreen">
+  <h1>BLOCK<span>VERSE</span></h1>
+  <p>A small 3D world demo — run around, jump on platforms, collect orbs, and share the space with a few wandering bots that simulate other players.</p>
+  <input id="nameInput" maxlength="12" placeholder="Pick a name (e.g. Rex)">
+  <button id="playBtn">PLAY</button>
+  <div id="fadeWarn">This is a local single-file demo. Real multiplayer needs a backend server — see notes below the game.</div>
+</div>
+
+<canvas id="c"></canvas>
+<div id="hud">
+  <div class="panel" id="title">BLOCK<span>VERSE</span></div>
+  <div class="panel" id="players"><h4>In this world</h4><div id="plist"></div></div>
+  <div class="panel" id="score">Orbs: <b id="orbCount">0</b> / <span id="orbTotal">0</span></div>
+  <div class="panel" id="chat" id="chatBox"></div>
+  <div id="help"><b>WASD</b> move &nbsp; <b>SHIFT</b> sprint &nbsp; <b>SPACE</b> jump &nbsp; <b>Mouse</b> look (click canvas) &nbsp; <b>Esc</b> release</div>
+  <div id="crosshair"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.128.0/three.min.js"></script>
+<script>
+(function(){
+  "use strict";
+
+  // ---------- Renderer / Scene / Camera ----------
+  const canvas = document.getElementById('c');
+  const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+  renderer.shadowMap.enabled = true;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xbfe6ff);
+  scene.fog = new THREE.Fog(0xbfe6ff, 40, 140);
+
+  const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.1, 500);
+
+  function resize(){
+    camera.aspect = innerWidth/innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- Lights ----------
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 0.9);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  sun.position.set(40,60,20);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048,2048);
+  sun.shadow.camera.left = -80; sun.shadow.camera.right = 80;
+  sun.shadow.camera.top = 80; sun.shadow.camera.bottom = -80;
+  scene.add(sun);
+
+  // ---------- Ground ----------
+  const groundMat = new THREE.MeshStandardMaterial({color:0x6fbf5a, roughness:1});
+  const ground = new THREE.Mesh(new THREE.BoxGeometry(160,2,160), groundMat);
+  ground.position.y = -1;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // grid road accents
+  const roadMat = new THREE.MeshStandardMaterial({color:0xd8d2c0, roughness:1});
+  for(let i=-1;i<=1;i++){
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(8,2.05,160), roadMat);
+    strip.position.set(i*30,-1,0);
+    scene.add(strip);
+  }
+
+  // ---------- Blocky world props (platforms / obby course) ----------
+  const platforms = [];
+  function addBlock(x,y,z,sx,sy,sz,color){
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry(sx,sy,sz),
+      new THREE.MeshStandardMaterial({color, roughness:0.8})
+    );
+    m.position.set(x,y,z);
+    m.castShadow = true; m.receiveShadow = true;
+    scene.add(m);
+    platforms.push({mesh:m, x, y, z, sx, sy, sz});
+    return m;
+  }
+
+  // a simple rising staircase + floating platforms course
+  const palette = [0xff8a5b,0xffd166,0x06d6a0,0x4cc9f0,0xb892ff];
+  for(let i=0;i<10;i++){
+    addBlock(-20 + i*4, 1 + i*1.2, -30 - i*2, 3.5,1,3.5, palette[i%palette.length]);
+  }
+  addBlock(20, 4, -55, 14,1,8, 0x8d99ae);
+  addBlock(36, 7, -55, 8,1,8, 0xff5d3b);
+  addBlock(-10, 6, 30, 10,1,10, 0x2bd576);
+  addBlock(-30, 9, 40, 6,1,6, 0xffd166);
+
+  // some simple "buildings" for a town feel
+  function tower(x,z,h,color){
+    addBlock(x,h/2,z,6,h,6,color);
+    addBlock(x,h+0.5,z,7,1,7,0x333333);
+  }
+  tower(25,15,10,0xef476f);
+  tower(38,15,16,0x4361ee);
+  tower(-25,-10,8,0xffd166);
+  tower(-38,-15,12,0x06d6a0);
+
+  // ---------- Collectible orbs ----------
+  const orbs = [];
+  const orbGeo = new THREE.IcosahedronGeometry(0.6,0);
+  const orbMat = new THREE.MeshStandardMaterial({color:0xfff066, emissive:0xffe066, emissiveIntensity:0.6, roughness:0.3});
+  const orbSpots = [
+    [0,1.2,0],[10,1.2,5],[-10,1.2,5],[20,5.2,-55],[36,8.2,-55],
+    [-10,7.2,30],[-30,10.2,40],[-18,2.2,-32],[-6,5.6,-38],[6,8.0,-44]
+  ];
+  orbSpots.forEach(([x,y,z])=>{
+    const o = new THREE.Mesh(orbGeo, orbMat.clone());
+    o.position.set(x,y,z);
+    o.castShadow = true;
+    scene.add(o);
+    orbs.push({mesh:o, collected:false, baseY:y, t:Math.random()*10});
+  });
+  document.getElementById('orbTotal').textContent = orbs.length;
+  let orbCount = 0;
+
+  // ---------- Player avatar (simple blocky humanoid, Roblox-ish) ----------
+  function makeAvatar(color){
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({color, roughness:0.7});
+    const headMat = new THREE.MeshStandardMaterial({color:0xffd9b3, roughness:0.7});
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(1,1.2,0.6), mat);
+    torso.position.y = 1.0; torso.castShadow = true;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.8,0.8,0.8), headMat);
+    head.position.y = 2.0; head.castShadow = true;
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.35,1.0,0.35), mat);
+    armL.position.set(-0.68,1.0,0); armL.castShadow = true;
+    const armR = armL.clone(); armR.position.x = 0.68;
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.4,1.0,0.4), new THREE.MeshStandardMaterial({color:0x3a3a3a, roughness:0.8}));
+    legL.position.set(-0.28,-0.1,0); legL.castShadow = true;
+    const legR = legL.clone(); legR.position.x = 0.28;
+
+    g.add(torso,head,armL,armR,legL,legR);
+    g.userData.parts = {torso,head,armL,armR,legL,legR};
+    return g;
+  }
+
+  // ---------- Local player ----------
+  const player = {
+    pos: new THREE.Vector3(0,1.0,10),
+    vel: new THREE.Vector3(0,0,0),
+    yaw: 0, pitch: 0,
+    onGround: true,
+    height: 2.0,
+    name: "You",
+    avatar: makeAvatar(0xff5d3b)
+  };
+  scene.add(player.avatar);
+
+  // ---------- Simulated "other players" (bots) ----------
+  const botColors = [0x4cc9f0, 0x06d6a0, 0xb892ff, 0xffd166];
+  const botNames = ["Maya_Builds","Kx_Voyager","Tiny.exe","NovaRider"];
+  const bots = botColors.map((c,i)=>{
+    const a = makeAvatar(c);
+    const startAngle = (i/botColors.length)*Math.PI*2;
+    const radius = 14 + i*3;
+    a.position.set(Math.cos(startAngle)*radius, 1.0, Math.sin(startAngle)*radius);
+    scene.add(a);
+    return {
+      mesh:a, name:botNames[i], color:c,
+      angle:startAngle, radius, speed:0.15+Math.random()*0.1,
+      bobT:Math.random()*10
+    };
+  });
+
+  function refreshPlayerList(){
+    const list = document.getElementById('plist');
+    const rows = [{name:player.name+" (you)", color:0xff5d3b}].concat(
+      bots.map(b=>({name:b.name,color:b.color}))
+    );
+    list.innerHTML = rows.map(r=>{
+      const hex = '#'+r.color.toString(16).padStart(6,'0');
+      return `<div class="prow"><div class="dot" style="background:${hex}"></div>${r.name}</div>`;
+    }).join('');
+  }
+  refreshPlayerList();
+
+  function pushChat(name, msg, color){
+    const box = document.getElementById('chatBox');
+    const hex = '#'+color.toString(16).padStart(6,'0');
+    const el = document.createElement('div');
+    el.className = 'msg';
+    el.innerHTML = `<b style="color:${hex}">${name}:</b> ${msg}`;
+    box.appendChild(el);
+    while(box.children.length > 6) box.removeChild(box.firstChild);
+  }
+  const chatLines = ["lol nice jump","anyone need help w orbs?","this build is cool","brb","gg","race you to the tower"];
+  setInterval(()=>{
+    const b = bots[Math.floor(Math.random()*bots.length)];
+    pushChat(b.name, chatLines[Math.floor(Math.random()*chatLines.length)], b.color);
+  }, 6000);
+
+  // ---------- Input ----------
+  const keys = {};
+  let pointerLocked = false;
+  window.addEventListener('keydown', e=>keys[e.code]=true);
+  window.addEventListener('keyup', e=>keys[e.code]=false);
+
+  canvas.addEventListener('click', ()=>{ canvas.requestPointerLock(); });
+  document.addEventListener('pointerlockchange', ()=>{
+    pointerLocked = document.pointerLockElement === canvas;
+  });
+  document.addEventListener('mousemove', (e)=>{
+    if(!pointerLocked) return;
+    player.yaw -= e.movementX * 0.0022;
+    player.pitch -= e.movementY * 0.0022;
+    player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch));
+  });
+
+  // ---------- Start screen ----------
+  document.getElementById('playBtn').addEventListener('click', ()=>{
+    const n = document.getElementById('nameInput').value.trim();
+    if(n) player.name = n.slice(0,12);
+    document.getElementById('startScreen').style.display='none';
+    refreshPlayerList();
+    canvas.requestPointerLock();
+  });
+
+  // ---------- Physics helpers ----------
+  const GRAVITY = -28;
+  const JUMP_V = 10.5;
+  const WALK_SPEED = 7;
+  const SPRINT_SPEED = 12;
+
+  function groundHeightAt(x,z){
+    let top = 0; // top of base ground (ground top surface is at y=0)
+    for(const p of platforms){
+      const halfX = p.sx/2, halfZ = p.sz/2, top_p = p.y + p.sy/2;
+      if(x > p.x-halfX && x < p.x+halfX && z > p.z-halfZ && z < p.z+halfZ){
+        if(top_p > top && top_p <= player.pos.y + 0.6) top = top_p;
+      }
+    }
+    return top;
+  }
+
+  function animateLimbs(avatar, moving, t){
+    const {armL,armR,legL,legR} = avatar.userData.parts;
+    if(moving){
+      const s = Math.sin(t*8)*0.5;
+      armL.rotation.x = s; armR.rotation.x = -s;
+      legL.rotation.x = -s; legR.rotation.x = s;
+    } else {
+      armL.rotation.x *= 0.8; armR.rotation.x *= 0.8;
+      legL.rotation.x *= 0.8; legR.rotation.x *= 0.8;
+    }
+  }
+
+  let walkT = 0;
+
+  // ---------- Main loop ----------
+  let last = performance.now();
+  function frame(now){
+    const dt = Math.min(0.033,(now-last)/1000);
+    last = now;
+
+    if(pointerLocked){
+      const forward = new THREE.Vector3(Math.sin(player.yaw),0,Math.cos(player.yaw));
+      const right = new THREE.Vector3(Math.sin(player.yaw+Math.PI/2),0,Math.cos(player.yaw+Math.PI/2));
+      let move = new THREE.Vector3();
+      if(keys['KeyW']) move.add(forward);
+      if(keys['KeyS']) move.sub(forward);
+      if(keys['KeyD']) move.add(right);
+      if(keys['KeyA']) move.sub(right);
+      const moving = move.lengthSq() > 0;
+      if(moving){
+        move.normalize();
+        const speed = keys['ShiftLeft']||keys['ShiftRight'] ? SPRINT_SPEED : WALK_SPEED;
+        player.pos.x += move.x*speed*dt;
+        player.pos.z += move.z*speed*dt;
+        player.avatar.rotation.y = Math.atan2(move.x, move.z);
+        walkT += dt;
+      }
+      animateLimbs(player.avatar, moving, walkT);
+
+      if(keys['Space'] && player.onGround){
+        player.vel.y = JUMP_V;
+        player.onGround = false;
+      }
+    }
+
+    // gravity
+    player.vel.y += GRAVITY*dt;
+    player.pos.y += player.vel.y*dt;
+
+    const floor = groundHeightAt(player.pos.x, player.pos.z);
+    if(player.pos.y <= floor + 1.0){
+      player.pos.y = floor + 1.0;
+      player.vel.y = 0;
+      player.onGround = true;
+    }
+
+    // world bounds
+    player.pos.x = Math.max(-78, Math.min(78, player.pos.x));
+    player.pos.z = Math.max(-78, Math.min(78, player.pos.z));
+
+    player.avatar.position.copy(player.pos);
+
+    // camera follow (third person orbit)
+    const camDist = 6.5;
+    const camHeight = 2.2;
+    const camX = player.pos.x - Math.sin(player.yaw)*Math.cos(player.pitch)*camDist;
+    const camZ = player.pos.z - Math.cos(player.yaw)*Math.cos(player.pitch)*camDist;
+    const camY = player.pos.y + camHeight + Math.sin(player.pitch)*camDist*0.6;
+    camera.position.lerp(new THREE.Vector3(camX,camY,camZ), 1 - Math.pow(0.001,dt));
+    camera.lookAt(player.pos.x, player.pos.y+1.2, player.pos.z);
+
+    // bots wander in circles + bob, simulating other players moving around
+    bots.forEach(b=>{
+      b.angle += b.speed*dt;
+      b.bobT += dt;
+      const x = Math.cos(b.angle)*b.radius;
+      const z = Math.sin(b.angle)*b.radius;
+      b.mesh.position.set(x, 1.0, z);
+      b.mesh.rotation.y = b.angle + Math.PI/2;
+      animateLimbs(b.mesh, true, b.bobT);
+    });
+
+    // orbs: float, spin, and check collection
+    orbs.forEach(o=>{
+      if(o.collected) return;
+      o.t += dt;
+      o.mesh.position.y = o.baseY + Math.sin(o.t*2)*0.15;
+      o.mesh.rotation.y += dt*1.5;
+      const d = o.mesh.position.distanceTo(player.pos);
+      if(d < 1.6){
+        o.collected = true;
+        o.mesh.visible = false;
+        orbCount++;
+        document.getElementById('orbCount').textContent = orbCount;
+        pushChat(player.name, "grabbed an orb! ("+orbCount+"/"+orbs.length+")", 0xff5d3b);
+      }
+    });
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
